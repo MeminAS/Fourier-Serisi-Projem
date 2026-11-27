@@ -75,7 +75,7 @@ class CizimPaneli extends JPanel {
         g.drawLine(sol, y0, sol + pw, y0);
         g.drawLine(sol, ust, sol, ust + ph);
         g.drawString("0", sol - 12, y0 + 14);
-        g.drawString("t", sol + pw - 8, y0 + 14);
+        g.drawString("t", sol + pw - 8, y0 - 6);
 
         if (mod == 1) {
             double genlik = Math.abs(G);

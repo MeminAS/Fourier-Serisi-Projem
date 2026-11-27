@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1d1033">
+<title>Şatonun zambakları</title>
+<meta name="claude:search" content="Her karesi bir sayı ya da Pınar kelimesinin bir harfi olan, pastel renkli piksel art zambak bahçesi animasyonu. Çimenlikte zambaklar büyür ve açılır; arkada mor ve pembe gün batımı, sivri kuleli büyülü şatolar, yanan pencereler, ateş böcekleri ve uçan bir baykuş vardır. Çiçeklere dokununca kapanıp açılırlar; yazı stili, zambak rengi ve açılma ayarlanır. ASCII art, telefonda ve bilgisayarda çalışır.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#1d1033;--ink:#ffe9f4;--pembe:#f58ac0;--cizgi:#6d5490}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 "Josefin Sans",Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+main{flex:1;position:relative;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+footer{padding:12px 16px 16px;display:grid;gap:10px;width:100%;max-width:760px;margin:0 auto}
+label{display:flex;align-items:center;gap:12px}
+input{flex:1;height:44px;margin:0;accent-color:var(--pembe);cursor:pointer}
+.dugmeler{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+button{min-height:46px;padding:4px;border:1px solid var(--cizgi);border-radius:23px;background:transparent;color:inherit;font:inherit;cursor:pointer;touch-action:manipulation}
+button:hover{border-color:var(--pembe)}
+button:active{background:#3a2358}
+#oynat{background:var(--pembe);border-color:var(--pembe);color:#2c0a2b;font-weight:600}
+:focus-visible{outline:3px solid #ffd98a;outline-offset:2px}
+#hata{position:absolute;left:16px;right:16px;bottom:12px;margin:0;text-align:center}
+@media(max-width:374px){.dugmeler{gap:6px}button{font-size:14px;padding:2px}}
+@media(max-height:480px) and (min-width:560px){footer{padding:4px 16px 8px;gap:8px;max-width:none;grid-template-columns:1fr 1.6fr;align-items:center}}
+</style>
+</head>
+<body>
+<main>
+  <canvas id="tuval" role="img" aria-label="Mor ve pembe gün batımında, şatoların önündeki çimenlikte açılan zambaklar"></canvas>
+  <p id="hata" hidden>Bu tarayıcı zambakları çizemiyor (WebGL kapalı).</p>
+</main>
+<footer>
+  <label for="acilma">Açılma <input id="acilma" type="range" min="0" max="14" step="0.05" value="0"></label>
+  <div class="dugmeler">
+    <button id="oynat">Duraklat</button>
+    <button id="bastan">Baştan</button>
+    <button id="stil">Pınar</button>
+    <button id="renk">Pembe</button>
+  </div>
+</footer>
+<script>
+{
+const $ = id => document.getElementById(id);
+const tuval = $("tuval"), c = tuval.getContext("2d");
+const { sin, cos, min, max, abs, floor, round, PI, sqrt } = Math;
+const HIZ = 1.25, SON = 14, KAPALI = 4.6;   // saniye: sap ve tomurcuk 4.6'ya kadar, sonrası açılma
+const az = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const yumusak = (x, a, b) => { x = max(0, min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+const kar = (p, q, t) => p.map((n, i) => n + (q[i] - n) * t);
+const rgb = (r, a = 1) => `rgba(${r.map(n => round(max(0, min(255, n)))).join()},${a})`;
+const hex = s => [1, 3, 5].map(i => parseInt(s.substr(i, 2), 16));
+const yeniTuval = () => document.createElement("canvas");
+// Tohumlu rastgelelik: pencere boyutu değişince manzara aynı kalır
+const zar = t => () => { t = (t + 0x6D2B79F5) | 0; let x = Math.imul(t ^ t >>> 15, 1 | t); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+
+// Tercihler bu tarayıcıda hatırlanır
+const RENKLER = ["Karışık", "Pembe", "Beyaz"];
+let ayar = { stil: "Harf", renk: "Karışık" };
+try { Object.assign(ayar, JSON.parse(localStorage.getItem("zambak_bahcesi"))); } catch (e) {}
+if (ayar.stil !== "Sayı") ayar.stil = "Harf";
+if (!RENKLER.includes(ayar.renk)) ayar.renk = "Karışık";
+const sakla = () => { try { localStorage.setItem("zambak_bahcesi", JSON.stringify(ayar)); } catch (e) {} };
+
+let W = 0, H = 0, oran = 1, ufuk = 0, cw = 5, ch = 7, sut = 0, sat = 0;
+let z = az ? SON : 0, yon = 1, oynuyor = !az, zaman = 0, onceki = 0, kirli = true;
+let pencere = [], otlar = [], bocek = [], yildiz = [], bulutlar = [];
+const manzara = yeniTuval(), cicekler = yeniTuval(), sahne = yeniTuval(), kenar = yeniTuval(), maske = yeniTuval(), yazi = yeniTuval();
+const m2 = manzara.getContext("2d"), s2 = sahne.getContext("2d"), e2 = kenar.getContext("2d"), k2 = maske.getContext("2d"), y2 = yazi.getContext("2d");
+let ap = 2;
+const ZEMIN = "#3a2a56";
+
+/* ---------- Zambaklar: yaprakları gerçekten kıvrılan üç boyutlu çiçekler ---------- */
+const PALET = {          // kenar, ara, orta damar, benek
+  pembe:  ["#fff0f5", "#f7b3d0", "#e07aac", "#b0527f"],
+  beyaz:  ["#fffaf4", "#fff0ee", "#f8cdd8", "#d08aa6"],
+  leylak: ["#f6eeff", "#d3b4ee", "#a67fd2", "#7a55a6"]
+};
+// x (-1..1), baş yüksekliği, büyüklük, gecikme, yana bakış, renk, yalnız geniş ekranda, tomurcuk yönü
+const ZAMBAK = [
+  [-.90, .735, .72, 1.6,  .42, "leylak", 1, 1],
+  [ .92, .725, .74, 2.0, -.45, "pembe",  1, -1],
+  [-.30, .700, .72, 2.4,  .10, "leylak", 1, -1],
+  [ .33, .690, .70, 1.2, -.12, "beyaz",  1, 1],
+  [-.62, .715, .84,  .9,  .38, "beyaz",  0, -1],
+  [ .62, .705, .86, 1.5, -.38, "leylak", 0, 1],
+  [ .00, .660, 1.0,   0,  .06, "pembe",  0, 1],
+  [-.36, .865, .74, 2.3,  .22, "pembe",  0, -1],
+  [ .38, .875, .74, 3.0, -.24, "beyaz",  0, 1]
+].map(([x, y, boy, gec, bak, renk, genis, tom], i) => ({ x, y, boy, gec, bak, renk, genis, tom, i, p: null }));
+
+const VS = `
+attribute vec4 a;                       // t: boyuna, s: enine, phi: yön, tür
+uniform mat3 M; uniform vec4 yer; uniform vec2 ek; uniform float o, don, zam;
+varying vec3 n, q; varying float der;
+vec2 omurga(float t, float tur){
+  vec2 p = vec2(.03, 0.); float d = t / 10.;
+  for (int i = 0; i < 10; i++) {
+    float k = (float(i) + .5) * d, th;
+    if (tur < 1.5) {
+      float oo = smoothstep(0., 1., o * 1.35 - (1. - k) * .35);
+      th = mix(.30 - .62 * k, .20 + .55 * k + 1.55 * k * k, oo);
+    } else th = o * (tur > 3.5 ? .10 + .12 * k : .10 + .62 * k);
+    p += vec2(sin(th), cos(th)) * d;
+  }
+  return p;
+}
+vec3 yaprak(float t, float s, float phi, float tur){
+  vec2 p = omurga(t, tur);
+  p.x *= tur > .5 ? 1.08 : .97;
+  float en = (tur > .5 ? .135 : .205) * 2.42 * pow(t + .004, .55) * pow(1.004 - t, .72) + .03 * pow(1. - t, 4.);
+  float x = s * en / p.x, al = x / sqrt(1. + x * x * mix(.75, .12, o));
+  float dalga = o * (.022 * sin(t * 15. + phi * 5. + s * 1.5) * s * s * t * 1.6 + .035 * s * s * (1. - t) - .012 * exp(-s * s * 30.) * t);
+  return vec3(p.x * cos(phi + al), p.x * sin(phi + al), p.y + dalga);
+}
+void main(){
+  float t = a.x, s = a.y, phi = a.z + don, tur = a.w; vec3 p, N;
+  if (tur < 1.5) {
+    p = yaprak(t, s, phi, tur);
+    float tt = clamp(t, .03, .96), e = .012;
+    vec3 dt = yaprak(tt + e, s, phi, tur) - yaprak(tt - e, s, phi, tur);
+    vec3 ds = yaprak(tt, s + e, phi, tur) - yaprak(tt, s - e, phi, tur);
+    N = normalize(cross(dt, ds));
+  } else {
+    bool disi = tur > 3.5;
+    float boy = (disi ? .74 : .60 + .03 * sin(a.z * 5.)) * (.45 + .55 * o);
+    float ph = phi + .05 * sin(zam * 1.3 + a.z * 3.), u = disi ? 0. : 1.;
+    vec3 yanal = vec3(-sin(ph), cos(ph), 0.), dis = vec3(cos(ph), sin(ph), 0.);
+    bool uc = tur > 2.5 && tur < 3.5 || tur > 4.5;
+    vec2 m = omurga(uc ? 1. : t, tur) * boy;
+    vec3 mer = dis * (m.x * u + .01) + vec3(0., 0., m.y);
+    if (!uc) { N = yanal * cos(s) + dis * sin(s); p = mer + N * (disi ? .017 : .012) * (1.1 - .3 * t); }
+    else {
+      float th = t * 3.14159;           // başçık: enine duran küçük elips
+      vec3 k = vec3(sin(th) * cos(s), sin(th) * sin(s), cos(th));
+      vec3 r = disi ? vec3(.034, .034, .024) : vec3(.020, .021, .072 * smoothstep(.2, .7, o));
+      vec3 e1 = dis, e2 = vec3(0., 0., 1.), e3 = yanal;
+      if (disi) { e1 = dis; e2 = yanal; e3 = vec3(0., 0., 1.); r.x *= 1. + .22 * cos(s * 3.); r.y *= 1. + .22 * cos(s * 3.); }
+      N = normalize(e1 * k.x / r.x + e2 * k.y / r.y + e3 * k.z / r.z);
+      p = mer + e1 * k.x * r.x + e2 * k.y * r.y + e3 * k.z * r.z;
+    }
+  }
+  n = M * N; q = vec3(t, s, tur); p = M * p; der = p.z;
+  vec2 e = yer.xy + vec2(p.x, -p.y) * (1. + .16 * p.z) * yer.z;
+  gl_Position = vec4(e.x / ek.x * 2. - 1., 1. - e.y / ek.y * 2., -p.z * .4, 1.);
+}`;
+const FS = `
+precision highp float;
+uniform vec3 c1, c2, c3, c4; uniform float o, olgun, aksam;
+varying vec3 n, q; varying float der;
+float hs(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 4375.5); }
+void main(){
+  vec3 N = normalize(n); float t = q.x, s = abs(q.y), tur = q.z, ic = N.z; vec3 r; float par = 0.;
+  if (N.z < 0.) N = -N;
+  if (tur < 1.5) {
+    r = mix(c3, c2, smoothstep(.02, .42, s + .12 * t));
+    r = mix(r, c1, smoothstep(.5, .97, s + .18 * smoothstep(.75, 1., t)));
+    r *= 1. - .035 * (.5 + .5 * cos(q.y * 34.)) * (1. - t * .5);
+    if (ic > 0.) {
+      r = mix(vec3(.72, .80, .40), r, smoothstep(.04, .26, t));
+      vec2 g = vec2(q.y * 5.5, t * 24.), h = floor(g); float z1 = hs(h);
+      vec2 f = fract(g) - .5 - .28 * (vec2(z1, hs(h + 7.)) - .5) * 2.;
+      float b = 1. - smoothstep(.15, .27, length(f * vec2(1., .8)));
+      r = mix(r, c4, b * step(.38, z1) * smoothstep(.14, .2, t) * (1. - smoothstep(.46, .62, t)) * (1. - smoothstep(.6, .8, s)) * .75);
+    } else {
+      r = mix(r, c1, .35);
+      r = mix(r, vec3(.62, .74, .42), .55 * exp(-s * s * 26.) * (1. - t * .6));
+    }
+    vec3 ham = mix(vec3(.36, .74, .22), vec3(.62, .98, .38), .5 + .5 * N.y);
+    r = mix(mix(ham, r, .02 + .26 * t * t), r, olgun);
+    par = .22;
+  } else if (tur < 2.5) r = mix(vec3(.70, .80, .45), vec3(.97, .90, .82), t);
+  else if (tur < 3.5) { r = vec3(.80, .36, .14); par = .1; }
+  else if (tur < 4.5) r = mix(vec3(.72, .82, .48), vec3(.95, .90, .72), t);
+  else r = vec3(.62, .36, .52);
+  // Önden yumuşak pembe gök ışığı, arkadan batan güneşin sızan sıcaklığı
+  float on = max(0., dot(N, normalize(vec3(-.45, .62, .62)))), yan = pow(1. - N.z, 2.6);
+  float bogaz = tur < 1.5 && ic > 0. ? mix(.92, 1., smoothstep(.0, .36, t)) : 1.;
+  vec3 isik = mix(vec3(.66, .56, .68), vec3(.60, .50, .66), aksam) + vec3(.58, .56, .50) * on;
+  r = r * isik * bogaz * (.94 + .16 * der) + vec3(1., .62, .52) * yan * par * (.6 + .4 * N.y);
+  gl_FragColor = vec4(min(r, 1.), 1.);
+}`;
+
+const gl = cicekler.getContext("webgl", { antialias: false, alpha: true, premultipliedAlpha: true });
+let U = null, adet = 0;
+function glKur() {
+  const p = gl.createProgram();
+  for (const [t, k] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, k); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.bindAttribLocation(p, 0, "a"); gl.linkProgram(p); gl.useProgram(p);
+  U = {}; for (const ad of ["M", "yer", "ek", "o", "don", "zam", "c1", "c2", "c3", "c4", "olgun", "aksam"]) U[ad] = gl.getUniformLocation(p, ad);
+  const v = [];
+  const ag = (nt, ns, s0, s1, phi, tur) => {
+    for (let i = 0; i < nt; i++) for (let j = 0; j < ns; j++) {
+      const t0 = i / nt, t1 = (i + 1) / nt, a = s0 + (s1 - s0) * j / ns, b = s0 + (s1 - s0) * (j + 1) / ns;
+      for (const [t, s] of [[t0, a], [t1, a], [t1, b], [t0, a], [t1, b], [t0, b]]) v.push(t, s, phi, tur);
+    }
+  };
+  for (let i = 0; i < 6; i++) ag(30, 14, -1, 1, i * PI / 3, i % 2);       // sırayla iç ve dış yaprak
+  for (let i = 0; i < 6; i++) { const f = i * PI / 3 + .26; ag(10, 6, 0, 2 * PI, f, 2); ag(8, 8, 0, 2 * PI, f, 3); }
+  ag(10, 7, 0, 2 * PI, .5, 4); ag(8, 14, 0, 2 * PI, .5, 5);
+  adet = v.length / 4;
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.DEPTH_TEST);
+}
+if (gl) {
+  glKur();
+  cicekler.addEventListener("webglcontextlost", e => { e.preventDefault(); U = null; });
+  cicekler.addEventListener("webglcontextrestored", () => { glKur(); kirli = true; });
+} else $("hata").hidden = false;
+
+// egim: 0 dik durur, 1.57 tam bize bakar
+function cicekCiz(x, y, L, o, olgun, egim, bak, yat, don, p, aksam) {
+  const ct = cos(egim), st = sin(egim), cy = cos(bak), sy = sin(bak), cr = cos(yat), sr = sin(yat);
+  const sutun = v => {
+    const a = [v[0], v[2], -v[1]];
+    const b = [a[0], a[1] * ct - a[2] * st, a[1] * st + a[2] * ct];
+    const d = [b[0] * cy + b[2] * sy, b[1], -b[0] * sy + b[2] * cy];
+    return [d[0] * cr + d[1] * sr, -d[0] * sr + d[1] * cr, d[2]];
+  };
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix3fv(U.M, false, [...sutun([1, 0, 0]), ...sutun([0, 1, 0]), ...sutun([0, 0, 1])]);
+  gl.uniform4f(U.yer, x, y, L, 0);
+  gl.uniform1f(U.o, o); gl.uniform1f(U.olgun, olgun); gl.uniform1f(U.don, don); gl.uniform1f(U.aksam, aksam);
+  p.forEach((r, i) => gl.uniform3f(U["c" + (i + 1)], r[0] / 255, r[1] / 255, r[2] / 255));
+  gl.drawArrays(gl.TRIANGLES, 0, adet);
+}
+
+/* ---------- Manzara: bir kez çizilir, sonra resim gibi kullanılır ---------- */
+// Sivri külahlı kule. Işık soldaki güneşten gelir.
+function kule(x, y, w, h, cati, R, sis, ek = {}) {
+  const tas = [kar(hex("#9f7aad"), sis, R.s), kar(hex("#76579a"), sis, R.s), kar(hex("#584282"), sis, R.s)];
+  const cat = [kar(hex("#6c5296"), sis, R.s), kar(hex("#46356f"), sis, R.s)];
+  const g = m2.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+  g.addColorStop(0, rgb(tas[0])); g.addColorStop(.3, rgb(tas[1])); g.addColorStop(1, rgb(tas[2]));
+  m2.fillStyle = g;
+  m2.fillRect(x - w / 2, y - h, w, h);
+  // Taş kuşaklar ve üstte dışa taşan seyir katı
+  m2.fillStyle = rgb(tas[2], .4);
+  for (let k = 1; k < 4; k++) m2.fillRect(x - w / 2, y - h * k / 4, w, max(.6, w * .03));
+  const b = w * 1.28, bh = min(w * .5, h * .2);
+  m2.fillStyle = g;
+  m2.beginPath(); m2.moveTo(x - w / 2, y - h + bh * .5); m2.lineTo(x - b / 2, y - h); m2.lineTo(x - b / 2, y - h - bh);
+  m2.lineTo(x + b / 2, y - h - bh); m2.lineTo(x + b / 2, y - h); m2.lineTo(x + w / 2, y - h + bh * .5); m2.fill();
+  m2.fillStyle = rgb(tas[2], .55); m2.fillRect(x - b / 2, y - h, b, max(.6, w * .05));
+  const t = y - h - bh;
+  if (ek.mazgal) for (let k = 0; k < 5; k++) { m2.fillStyle = g; m2.fillRect(x - b / 2 + b * k / 4.6, t - w * .16, b / 8.5, w * .17); }
+  if (cati) {
+    const s = b * .62;
+    m2.beginPath(); m2.moveTo(x - s, t + w * .04); m2.quadraticCurveTo(x - s * .36, t - cati * .3, x, t - cati);
+    m2.quadraticCurveTo(x + s * .36, t - cati * .3, x + s, t + w * .04); m2.quadraticCurveTo(x, t + w * .16, x - s, t + w * .04);
+    const c1 = m2.createLinearGradient(x - s, 0, x + s * .8, 0);
+    c1.addColorStop(0, rgb(kar(cat[0], [255, 150, 170], .35))); c1.addColorStop(.38, rgb(cat[0])); c1.addColorStop(.62, rgb(cat[1])); c1.addColorStop(1, rgb(cat[1]));
+    m2.fillStyle = c1; m2.fill();
+    m2.strokeStyle = rgb(cat[1]); m2.lineWidth = max(.7, w * .035);
+    m2.beginPath(); m2.moveTo(x, t - cati + 1); m2.lineTo(x, t - cati - w * .42); m2.stroke();
+    if (ek.bayrak) {
+      m2.fillStyle = rgb(kar(hex("#ff6f9f"), sis, R.s * .6));
+      m2.beginPath(); m2.moveTo(x, t - cati - w * .42); m2.quadraticCurveTo(x + w * .3, t - cati - w * .5, x + w * .62, t - cati - w * .26); m2.lineTo(x, t - cati - w * .14); m2.fill();
+    }
+  }
+  const pw = max(1, w * .13), ph = pw * 2.1, sira = max(1, floor(h / (w * 1.15)));
+  for (let k = 0; k < sira; k++) for (const d of w * R.k > 0 && w > 9 ? [-.2, .2] : [0])
+    if (R.zar() < .74) pencere.push([x + d * w, y - h + bh * .7 + (k + .35) * (h - bh) / (sira + .4), pw, ph, R.zar(), R.s]);
+  if (w > 9) for (const d of [-.3, 0, .3]) pencere.push([x + d * w, t + bh * .28, pw * .8, bh * .5, R.zar(), R.s]);
+}
+// Dik çatılı büyük salon ya da mazgallı duvar
+function salon(x0, x1, y, h, cati, R, sis) {
+  const a = kar(hex("#94709f"), sis, R.s), b = kar(hex("#654e92"), sis, R.s), ct = kar(hex("#4d3b78"), sis, R.s), en = x1 - x0;
+  const g = m2.createLinearGradient(x0, 0, x1, 0); g.addColorStop(0, rgb(a)); g.addColorStop(1, rgb(b));
+  m2.fillStyle = g; m2.fillRect(x0, y - h, en, h);
+  if (cati) {
+    const c1 = m2.createLinearGradient(0, y - h - cati, 0, y - h); c1.addColorStop(0, rgb(kar(ct, [255, 140, 175], .3))); c1.addColorStop(1, rgb(ct));
+    m2.fillStyle = c1; m2.beginPath(); m2.moveTo(x0 - en * .03, y - h); m2.lineTo(x0 + en * .09, y - h - cati); m2.lineTo(x1 - en * .09, y - h - cati); m2.lineTo(x1 + en * .03, y - h); m2.fill();
+  } else for (let x = x0; x < x1 - 1; x += R.k * .34) { m2.fillStyle = g; m2.fillRect(x, y - h - R.k * .16, R.k * .19, R.k * .18); }
+  const n = max(2, round(en / (R.k * .55)));
+  for (let i = 0; i < n; i++) {
+    const x = x0 + en * (i + .5) / n;
+    pencere.push([x, y - h * .8, R.k * .17, h * .42, R.zar() * .6, R.s]);
+    m2.fillStyle = rgb(b, .75); m2.fillRect(x + en / n * .42, y - h * .95, R.k * .1, h * .95);
+    if (cati) {                          // payandaların üstünde küçük sivri uçlar
+      m2.beginPath(); m2.moveTo(x + en / n * .42 - R.k * .04, y - h * .95); m2.lineTo(x + en / n * .42 + R.k * .05, y - h * .95 - R.k * .42); m2.lineTo(x + en / n * .42 + R.k * .14, y - h * .95); m2.fill();
+    }
+  }
+}
+function kaya(x, y, k, R, sis, en, yuk) {
+  const g = m2.createLinearGradient(x - en * k, 0, x + en * k, 0);
+  g.addColorStop(0, rgb(kar(hex("#9c6391"), sis, R.s))); g.addColorStop(.45, rgb(kar(hex("#553868"), sis, R.s))); g.addColorStop(1, rgb(kar(hex("#38244f"), sis, R.s)));
+  m2.fillStyle = g; m2.beginPath(); m2.moveTo(x - en * 1.35 * k, y + k * 3);
+  for (let i = 0; i <= 22; i++) {
+    const u = i / 11 - 1, t = yumusak(1 - abs(u), 0, .3);
+    m2.lineTo(x + u * en * 1.2 * k, y + k * (1.6 - t * (1.6 + yuk)) + (R.zar() - .5) * k * .35 * (1.2 - t));
+  }
+  m2.lineTo(x + en * 1.35 * k, y + k * 3); m2.fill();
+  m2.strokeStyle = rgb(kar(hex("#2f1c48"), sis, R.s), .4); m2.lineWidth = max(.6, k * .05);
+  for (let i = 0; i < 26; i++) {
+    const a = x + (R.zar() * 2 - 1) * en * .95 * k, b = y - yuk * k * .7 + R.zar() * k * 1.4;
+    m2.beginPath(); m2.moveTo(a, b); m2.lineTo(a + (R.zar() - .4) * k * .5, b + k * (.3 + R.zar() * .7)); m2.stroke();
+  }
+}
+// Kemerli taş köprü
+function kopru(x0, x1, y, k, n, R, sis) {
+  const g = m2.createLinearGradient(0, y - k * .5, 0, y + k * 2.4);
+  g.addColorStop(0, rgb(kar(hex("#94608f"), sis, R.s))); g.addColorStop(1, rgb(kar(hex("#4c3168"), sis, R.s)));
+  const en = (x1 - x0) / n;
+  m2.fillStyle = g; m2.beginPath(); m2.rect(x0, y - k * .32, x1 - x0, k * 2.9);
+  for (let i = 0; i < n; i++) {
+    const a = x0 + en * (i + .14), b = x0 + en * (i + .86), r = (b - a) / 2;
+    m2.moveTo(a, y + k * 2.6); m2.lineTo(a, y + k * .12 + r); m2.arc(a + r, y + k * .12 + r, r, PI, 0); m2.lineTo(b, y + k * 2.6); m2.closePath();
+  }
+  m2.fill("evenodd");
+  m2.fillStyle = rgb(kar(hex("#e59ab4"), sis, R.s), .8); m2.fillRect(x0, y - k * .36, x1 - x0, max(.8, k * .07));
+}
+function buyukSato(x, y, k, s, tohum, sis) {
+  const R = { k, s, zar: zar(tohum) }, ku = (a, w, h, t, b = .5, ek) => kule(x + a * k, y - b * k, w * k, h * k, t * k, R, sis, ek);
+  kopru(x - 9.2 * k, x - 3.6 * k, y - .55 * k, k, 7, R, sis);
+  ku(-2.5, .7, 4.3, 1.8); ku(2.4, .85, 4.9, 2.1, .5, { bayrak: 1 }); ku(.55, 1.3, 5.7, 2.9, .5, { bayrak: 1 }); ku(-.75, .75, 4.9, 2.0);
+  kaya(x, y, k, R, sis, 4.9, .75);
+  salon(x + .1 * k, x + 3.4 * k, y - .4 * k, 3.1 * k, 0, R, sis);
+  salon(x - 3.9 * k, x - .7 * k, y - .4 * k, 2.1 * k, 1.35 * k, R, sis);
+  ku(1.75, .5, 4.1, 1.5); ku(-1.85, .42, 3.7, 1.35);
+  ku(-.35, 1.05, 3.5, 1.9, .3, { bayrak: 1 }); ku(3.35, 1.1, 3.3, 2.0, .3); ku(-4.0, .95, 2.8, 1.75, .3, { bayrak: 1 });
+  ku(2.35, .62, 2.3, 1.15, .1); ku(4.35, .7, 1.8, 1.2, .1); ku(-2.7, .55, 1.6, .95, .1);
+  salon(x - 3.6 * k, x + 4.1 * k, y, .85 * k, 0, R, sis);
+}
+function kucukSato(x, y, k, s, tohum, sis) {
+  const R = { k, s, zar: zar(tohum) }, ku = (a, w, h, t, b = .4, ek) => kule(x + a * k, y - b * k, w * k, h * k, t * k, R, sis, ek);
+  ku(.2, 1.2, 5.2, 2.7, .4, { bayrak: 1 }); ku(-1.3, .8, 4.0, 1.9);
+  kaya(x, y, k, R, sis, 3.4, .7);
+  salon(x - 2.2 * k, x + 2.2 * k, y - .3 * k, 2.2 * k, 0, R, sis);
+  ku(1.5, .7, 3.7, 1.7); ku(-2.3, .95, 2.9, 0, .3, { mazgal: 1 }); ku(2.4, .95, 2.6, 1.6, .3); ku(-.5, .8, 2.7, 1.5, .2);
+}
+function dag(taban, yuk, a, b, tohum, sivri) {
+  const r = zar(tohum), f = [r() * 6, r() * 6, r() * 6], g = m2.createLinearGradient(0, taban - yuk, 0, taban + 10);
+  g.addColorStop(0, a); g.addColorStop(1, b); m2.fillStyle = g;
+  m2.beginPath(); m2.moveTo(0, H);
+  for (let x = 0; x <= W + 6; x += 6) {
+    const u = x / max(W, 700) * 7, d = .5 + .28 * sin(u * 1.1 + f[0]) + .16 * sin(u * 2.7 + f[1]) + sivri * .1 * abs(sin(u * 5.3 + f[2]));
+    m2.lineTo(x, taban - yuk * max(0, d));
+  }
+  m2.lineTo(W, H); m2.fill();
+}
+const tepe = (x, n) => ufuk + H * [.012, .075, .19][n] - H * [.022, .035, .04][n] * sin(x / W * [4.2, 3.4, 2.9][n] + [.4, 2.7, .5][n]);
+
+function manzaraCiz() {
+  m2.setTransform(1 / ap, 0, 0, 1 / ap, 0, 0); m2.clearRect(0, 0, W + ap, H + ap);
+  pencere = [];
+  dag(ufuk, H * .17, "#b08fc4", "#e6b0c4", 5, 1);
+  dag(ufuk, H * .10, "#967ab4", "#cda0c2", 11, .6);
+  const k = min(W * .072, H * .052), sis = [232, 140, 184];
+  kucukSato(W * .13, ufuk - H * .035, k * .56, .16, 21, sis);
+  if (W > H * 1.2) kucukSato(W * .95, ufuk - H * .04, k * .42, .24, 33, sis);
+  buyukSato(W * (W > H * 1.2 ? .69 : .66), ufuk - k * .3, k, .06, 8, sis);
+  // Şatonun eteğinde ince pembe pus
+  const p = m2.createLinearGradient(0, ufuk - H * .09, 0, ufuk + H * .03);
+  p.addColorStop(0, "rgba(255,170,195,0)"); p.addColorStop(1, "rgba(255,176,196,.5)");
+  m2.fillStyle = p; m2.fillRect(0, ufuk - H * .09, W, H * .14);
+  // Çimenlik: üç yumuşak tepe
+  [["#a9bd98", "#86a88a"], ["#8bae88", "#6a917a"], ["#749f7c", "#456b62"]].forEach(([a, b], n) => {
+    const g = m2.createLinearGradient(0, ufuk + H * [-.01, .04, .15][n], 0, n < 2 ? ufuk + H * [.1, .22][n] : H);
+    g.addColorStop(0, a); g.addColorStop(1, b); m2.fillStyle = g;
+    m2.beginPath(); m2.moveTo(0, H);
+    for (let x = 0; x <= W + 8; x += 8) m2.lineTo(x, tepe(x, n));
+    m2.lineTo(W, H); m2.fill();
+    // Tepenin sırtına vuran gün batımı ışığı
+    m2.strokeStyle = "rgba(255,196,190,.5)"; m2.lineWidth = 1.6; m2.beginPath();
+    for (let x = 0; x <= W + 8; x += 8) m2.lineTo(x, tepe(x, n) + .5);
+    m2.stroke();
+    // Uzaktaki ağaç kümeleri
+    if (n < 2) {
+      const r = zar(60 + n);
+      for (let i = 0; i < 9; i++) {
+        const bx = r() * W, kume = 3 + floor(r() * 4), b = H * (n ? .02 : .012);
+        for (let j = 0; j < kume; j++) {
+          const tx = bx + (j - kume / 2) * b * .8, ty = tepe(tx, n) + 1, hh = b * (1.6 + r() * 1.5), q = kar(n ? [40, 82, 62] : [92, 98, 104], [30, 40, 60], r() * .3);
+          m2.fillStyle = rgb(q); m2.beginPath(); m2.moveTo(tx - hh * .24, ty); m2.quadraticCurveTo(tx - hh * .08, ty - hh * .5, tx, ty - hh); m2.quadraticCurveTo(tx + hh * .08, ty - hh * .5, tx + hh * .24, ty); m2.fill();
+        }
+      }
+    }
+  });
+  // Çimen koyu kalır ki sap, yaprak ve çiçek harfleri öne çıksın
+  const ky = m2.createLinearGradient(0, ufuk, 0, H); ky.addColorStop(0, "rgba(40,60,80,0)"); ky.addColorStop(.35, "rgba(40,60,80,.16)"); ky.addColorStop(1, "rgba(40,50,80,.26)");
+  m2.fillStyle = ky; m2.fillRect(0, ufuk + H * .03, W, H);
+  // Ot yaprakları: uzakta kısa, yakında uzun
+  const r = zar(77), n = min(9000, W * (H - ufuk) / 34), L = [];
+  for (let i = 0; i < n; i++) L.push(r() ** .8);
+  for (const d of L.sort((a, b) => a - b)) {
+    const x = r() * W, y = tepe(x, 0) + 4 + d * (H * 1.03 - tepe(x, 0)), h = (3 + 34 * d * d) * (.6 + r() * .7) * min(1.2, H / 600), e = (r() - .5) * h * .8;
+    const renk = kar(kar([126, 176, 104], [38, 104, 62], d), r() < .16 ? [255, 176, 190] : r() < .5 ? [168, 206, 112] : [18, 62, 48], r() * .5);
+    m2.fillStyle = rgb(kar(renk, [62, 106, 92], .3), .85);
+    const w = .5 + 1.5 * d;
+    m2.beginPath(); m2.moveTo(x - w, y); m2.quadraticCurveTo(x, y - h * .5, x + e, y - h); m2.quadraticCurveTo(x + w, y - h * .45, x + w, y); m2.fill();
+    if (r() < .022) {                    // çimende minik kır çiçekleri
+      m2.fillStyle = ["#ffd9ec", "#e6b8ff", "#fff3d6"][floor(r() * 3)];
+      const q = .8 + 2.2 * d; for (let a = 0; a < 5; a++) { m2.beginPath(); m2.arc(x + e + q * cos(a * 1.257), y - h + q * .8 * sin(a * 1.257), q * .62, 0, 7); m2.fill(); }
+      m2.fillStyle = "#ffcf5c"; m2.beginPath(); m2.arc(x + e, y - h, q * .5, 0, 7); m2.fill();
+    }
+  }
+}
+// Alttan ışık alan, kenarı dağılan bulut resmi
+function bulutYap(tohum) {
+  const t = yeniTuval(), g = t.getContext("2d"), r = zar(tohum); t.width = 420; t.height = 130;
+  for (const [renk, dy, a] of [[[255, 176, 178], 9, .34], [[214, 122, 190], 0, .3], [[150, 92, 184], -8, .22]])
+    for (let i = 0; i < 34; i++) {
+      const u = r() * 2 - 1, x = 210 + u * 150, y = 68 + dy + (r() - .5) * 26 * (1 - u * u), b = (16 + r() * 26) * (1.1 - abs(u) * .6);
+      g.save(); g.translate(x, y); g.scale(1.9, .62);
+      const d = g.createRadialGradient(0, 0, 0, 0, 0, b); d.addColorStop(0, rgb(renk, a)); d.addColorStop(1, rgb(renk, 0));
+      g.fillStyle = d; g.fillRect(-b, -b, 2 * b, 2 * b); g.restore();
+    }
+  return t;
+}
+const BULUT = [3, 14, 29].map(bulutYap);
+const parilti = yeniTuval(); parilti.width = parilti.height = 64;
+{ const g = parilti.getContext("2d"), d = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  d.addColorStop(0, "rgba(255,250,214,1)"); d.addColorStop(.16, "rgba(255,226,140,.8)"); d.addColorStop(.5, "rgba(255,180,120,.2)"); d.addColorStop(1, "rgba(255,170,140,0)");
+  g.fillStyle = d; g.fillRect(0, 0, 64, 64); }
+
+/* ---------- Her karede çizilenler ---------- */
+const GOK = [["#7763ae", "#5c4d98"], ["#9c78be", "#8265ae"], ["#c791c4", "#b07cba"], ["#e8a6c0", "#da94ba"], ["#f8c6bb", "#efadb8"]].map(q => q.map(hex));
+function gokCiz(p) {
+  const g = s2.createLinearGradient(0, 0, 0, ufuk);
+  GOK.forEach(([a, b], i) => g.addColorStop([0, .26, .55, .8, 1][i], rgb(kar(a, b, p))));
+  s2.fillStyle = g; s2.fillRect(0, 0, W, ufuk + H * .1);
+  // Yıldızlar: tek tek parlayan harfler
+  yildiz.forEach(([x, y, f]) => {
+    const k = (.3 + .7 * (.5 + .5 * sin(zaman * .6 + f))) * (.3 + .7 * p) * (1 - y * 1.4);
+    if (k < .05) return;
+    const X = floor(x * W / ap) * ap, Y = floor(y * ufuk / ap) * ap;
+    s2.fillStyle = `rgba(255,240,250,${k})`; s2.fillRect(X - ap, Y, 3 * ap, ap); s2.fillRect(X, Y - ap, ap, 3 * ap);
+  });
+  // Güneş ufka doğru iner
+  const r = min(W, H) * .085, dar = W < H * 1.05, gx = W * (dar ? .29 : .37), gy = ufuk - H * (dar ? .36 - .15 * p : .27 - .17 * p), nabiz = 1 + .03 * sin(zaman * 1.4);
+  const h = s2.createRadialGradient(gx, gy, r * .6, gx, gy, r * 6.5 * nabiz);
+  h.addColorStop(0, "rgba(255,196,150,.8)"); h.addColorStop(.16, "rgba(255,150,150,.4)"); h.addColorStop(.5, "rgba(255,110,170,.12)"); h.addColorStop(1, "rgba(255,120,180,0)");
+  s2.fillStyle = h; s2.fillRect(0, 0, W, ufuk + H * .1);
+  s2.save(); s2.translate(gx, gy); s2.rotate(zaman * .03);
+  for (let i = 0; i < 14; i++) {
+    s2.rotate(PI / 7); const u = r * (4.6 + sin(i * 2.4 + zaman * .5));
+    const q = s2.createLinearGradient(0, r, 0, u); q.addColorStop(0, "rgba(255,226,200,.2)"); q.addColorStop(1, "rgba(255,190,200,0)");
+    s2.fillStyle = q; s2.beginPath(); s2.moveTo(-r * .1, r); s2.lineTo(-r * .42, u); s2.lineTo(r * .42, u); s2.lineTo(r * .1, r); s2.fill();
+  }
+  s2.restore();
+  const d = s2.createLinearGradient(0, gy - r, 0, gy + r); d.addColorStop(0, "#fff0cc"); d.addColorStop(1, "#ffdcb0");
+  s2.fillStyle = d; s2.beginPath(); s2.arc(gx, gy, r, 0, 7); s2.fill();
+  for (const [bas, y, boy, hiz, n] of bulutlar) {
+    const en = boy * max(W * .42, 230), x = (bas * (W + en) + zaman * hiz * 5) % (W + en) - en;
+    s2.drawImage(BULUT[n], x, y * ufuk, en, en * .3);
+  }
+}
+function baykus(t) {                      // elinde mektupla geçen baykuş
+  const u = (t % 26) / 15; if (u > 1) return;
+  const x = W * (1.1 - 1.2 * u), y = ufuk * (.34 + .1 * sin(u * 7)), b = min(W, H) * .024, k = sin(t * 7.5);
+  s2.save(); s2.translate(x, y + k * b * .15); s2.rotate(-.08); s2.fillStyle = "#3a2256";
+  for (const s of [-1, 1]) {
+    s2.beginPath(); s2.moveTo(0, -b * .25); s2.quadraticCurveTo(s * b * 1.1, -b * (.5 + 1.1 * k), s * b * 2.3, -b * (.1 + 1.2 * k));
+    s2.quadraticCurveTo(s * b * 1.5, b * (.35 - .5 * k), 0, b * .35); s2.fill();
+  }
+  s2.beginPath(); s2.ellipse(0, 0, b * .5, b * .72, 0, 0, 7); s2.fill();
+  s2.beginPath(); s2.arc(0, -b * .55, b * .42, 0, 7); s2.moveTo(-b * .4, -b * .6); s2.lineTo(-b * .34, -b * 1.15); s2.lineTo(0, -b * .8); s2.lineTo(b * .34, -b * 1.15); s2.lineTo(b * .4, -b * .6); s2.fill();
+  s2.fillStyle = "#ffd98a"; for (const s of [-1, 1]) { s2.beginPath(); s2.arc(s * b * .16, -b * .58, b * .1, 0, 7); s2.fill(); }
+  s2.fillStyle = "#fff0dc"; s2.fillRect(-b * .42, b * .78, b * .84, b * .52); s2.fillStyle = "#d43c6c"; s2.beginPath(); s2.arc(0, b * 1.04, b * .11, 0, 7); s2.fill();
+  s2.restore();
+}
+function yesilYaprak(x, y, aci, boy, en, isik) {
+  if (boy < 2) return;
+  const s = sin(aci), k = -cos(aci), sark = boy * .22 * abs(s);
+  const ux = x + s * boy, uy = y + k * boy + sark, ox = x + s * boy * .45, oy = y + k * boy * .5 - sark * .25, nx = -k * en, ny = s * en;
+  const g = s2.createLinearGradient(x, y, ux, uy); g.addColorStop(0, rgb(kar([70, 116, 88], [98, 146, 102], isik))); g.addColorStop(1, rgb(kar([112, 160, 112], [168, 204, 142], isik)));
+  s2.fillStyle = g; s2.beginPath(); s2.moveTo(x, y); s2.quadraticCurveTo(ox + nx, oy + ny, ux, uy); s2.quadraticCurveTo(ox - nx, oy - ny, x, y); s2.fill();
+  s2.strokeStyle = "rgba(206,232,160,.45)"; s2.lineWidth = max(.6, en * .09); s2.beginPath(); s2.moveTo(x, y); s2.quadraticCurveTo(ox, oy, ux, uy); s2.stroke();
+}
+const bez = (p, t) => { const a = 1 - t; return [0, 1].map(i => a * a * p[0][i] + 2 * a * t * p[1][i] + t * t * p[2][i]); };
+function sapCiz(n, kal) {
+  for (const [en, renk] of [[1, "#5a8a68"], [.62, "#7fb07e"], [.22, "#b8d8a0"]]) {
+    s2.strokeStyle = renk; s2.lineWidth = kal * en; s2.lineCap = "round"; s2.beginPath(); s2.moveTo(n[0][0] - kal * (1 - en) * .3, n[0][1]);
+    s2.quadraticCurveTo(n[1][0] - kal * (1 - en) * .3, n[1][1], n[2][0] - kal * (1 - en) * .3, n[2][1]); s2.stroke();
+  }
+}
+
+function ciz() {
+  if (!W) return;
+  const p = yumusak(z, 0, SON), genis = W > H * 1.05;
+  s2.setTransform(1 / ap, 0, 0, 1 / ap, 0, 0); s2.globalAlpha = 1;
+  gokCiz(p); baykus(zaman + 21);
+  s2.drawImage(manzara, 0, 0, sahne.width * ap, sahne.height * ap);
+  // Akşam çöktükçe pencereler birer birer yanar
+  for (const [x, y, w, h, f, uzak] of pencere) {
+    const a = yumusak(p, f * .62, f * .62 + .2) * (.94 + .06 * sin(zaman + f * 40)) * (1 - uzak);
+    s2.fillStyle = rgb(kar([66, 46, 98], [255, 222, 150], a), .6 + .4 * a);
+    s2.beginPath(); s2.moveTo(x - w / 2, y + h); s2.lineTo(x - w / 2, y + w * .5); s2.lineTo(x, y - w * .3); s2.lineTo(x + w / 2, y + w * .5); s2.lineTo(x + w / 2, y + h); s2.fill();
+  }
+  const L0 = min(W * .315, H * .27), acik = [];
+  for (const q of ZAMBAK) {
+    if (q.genis && !genis) continue;
+    const L = L0 * q.boy, sap = yumusak(z, q.gec * .3, 2.4 + q.gec * .4), buyu = yumusak(z, 1.2 + q.gec * .4, 4.4 + q.gec * .4), o = yumusak(z, KAPALI - .2 + q.gec, KAPALI + 6.3 + q.gec);
+    if (sap <= .01) continue;
+    const es = sin(zaman * .9 + q.i * 1.9) * .6 + sin(zaman * .47 + q.i) * .4;
+    const dip = [W * (.5 + q.x * .49) + (q.i % 2 ? -1 : 1) * L * .12, H * 1.02], bx = W * (.5 + q.x * .49) + es * L * .035, by = dip[1] + (H * q.y - dip[1]) * sap;
+    const n = [dip, [dip[0] + (q.i % 2 ? 1 : -1) * L * .1, (dip[1] + by) / 2], [bx, by + L * .05]], kal = max(2, L * .062);
+    // Tomurcuk dalı: aynı saptan yana ayrılır
+    const t0 = bez(n, .74), tb = L * .5 * buyu, tx = t0[0] + q.tom * L * .52 * buyu, ty = t0[1] - L * .34 * buyu + es * 2;
+    if (buyu > .05) sapCiz([t0, [t0[0] + q.tom * L * .42 * buyu, t0[1] - L * .02], [tx, ty]], kal * .6);
+    sapCiz(n, kal);
+    for (let i = 0; i < 11; i++) {
+      const t = .12 + i * .078, [yx, yy] = bez(n, t), yanda = i % 2 ? 1 : -1, b = L * (.78 - .4 * t) * yumusak(sap, t * .7, t * .7 + .4);
+      yesilYaprak(yx, yy, yanda * (1.12 - .3 * t) + es * .05, b, b * .19, (yanda < 0 ? .75 : .3) + .2 * t);
+    }
+    const hedef = PALET[ayar.renk === "Karışık" ? q.renk : ayar.renk === "Pembe" ? "pembe" : "beyaz"].map(hex);
+    q.p = q.p ? q.p.map((r, i) => kar(r, hedef[i], oynuyor ? .12 : 1)) : hedef;
+    if (buyu > .03) acik.push([q, bx, by, L * (.2 + .8 * buyu), o, buyu, es, tx, ty, tb]);
+  }
+  if (gl && U) {
+    gl.viewport(0, 0, cicekler.width, cicekler.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniform2f(U.ek, sahne.width * ap, sahne.height * ap); gl.uniform1f(U.zam, zaman);
+    for (const [q, x, y, L, o, buyu, es, tx, ty, tb] of acik) {
+      if (tb > 4) cicekCiz(tx, ty, tb, .03 + .1 * o, .12, .3, q.tom * .3, q.tom * .3 + es * .05, q.i, q.p, p);
+      cicekCiz(x, y, L, o, yumusak(o + buyu * .12, .05, .42), .25 + .83 * yumusak(o, 0, .7), q.bak * (.3 + .7 * o), q.bak * -.18 + es * .045, q.i * 1.3 + .52, q.p, p);
+    }
+  }
+  if (U) {                                // zambakları ayıran bir piksellik koyu kenar
+    e2.globalCompositeOperation = "source-over"; e2.clearRect(0, 0, kenar.width, kenar.height); e2.drawImage(cicekler, 0, 0);
+    e2.globalCompositeOperation = "source-in"; e2.fillStyle = "#54305f"; e2.fillRect(0, 0, kenar.width, kenar.height);
+    s2.save(); s2.setTransform(1, 0, 0, 1, 0, 0);
+    for (const [x, y] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) s2.drawImage(kenar, x, y);
+    s2.drawImage(cicekler, 0, 0); s2.restore();
+  }
+  // Öndeki otlar rüzgârda sallanır, sapların dibini örter
+  for (const [x, h, e, f, w, renk] of otlar) {
+    const u = x + e + sin(zaman * 1.3 + f + x * .012) * h * .13;
+    s2.fillStyle = renk; s2.beginPath(); s2.moveTo(x - w, H + 2); s2.quadraticCurveTo(x - w * .3, H - h * .55, u, H - h); s2.quadraticCurveTo(x + w, H - h * .5, x + w, H + 2); s2.fill();
+  }
+
+  // Ateş böcekleri: geçtikleri yerdeki harfleri aydınlatır
+  s2.globalCompositeOperation = "lighter";
+  for (const [x, y, f, b] of bocek) {
+    const a = max(0, sin(zaman * .7 + f * 9)) * yumusak(p, .25, .8); if (a < .03) continue;
+    const r = b * min(1.3, H / 560), X = (x + .025 * sin(zaman * .35 + f * 5)) * W, Y = ufuk + (y - .05 * sin(zaman * .5 + f * 3)) * (H - ufuk);
+    s2.globalAlpha = a; s2.drawImage(parilti, X - r, Y - r, 2 * r, 2 * r);
+  }
+  s2.globalAlpha = 1; s2.globalCompositeOperation = "source-over";
+
+  // Harfler rengini altındaki ince piksellerden alır; aralarında aynı rengin sönük tonu kalır
+  const en = sahne.width * ap * oran, boy = sahne.height * ap * oran;
+  c.setTransform(1, 0, 0, 1, 0, 0); c.imageSmoothingEnabled = y2.imageSmoothingEnabled = false;
+  c.fillStyle = ZEMIN; c.fillRect(0, 0, tuval.width, tuval.height);
+  c.globalAlpha = .62; c.drawImage(sahne, 0, 0, en, boy); c.globalAlpha = 1;
+  y2.globalCompositeOperation = "source-over"; y2.drawImage(sahne, 0, 0, en, boy);
+  y2.fillStyle = "rgba(255,246,250,.1)"; y2.fillRect(0, 0, yazi.width, yazi.height);
+  y2.globalCompositeOperation = "destination-in"; y2.drawImage(maske, 0, 0);
+  c.drawImage(yazi, 0, 0);
+}
+
+// Bütün yazı bir kez hazırlanır: PINARPINAR... ya da rakamlar
+function maskeYap() {
+  const r = zar(9);
+  k2.setTransform(oran, 0, 0, oran, 0, 0); k2.clearRect(0, 0, W, H);
+  k2.font = `700 ${cw / .6}px Menlo,Consolas,'DejaVu Sans Mono',monospace`; k2.textAlign = "center"; k2.textBaseline = "alphabetic"; k2.fillStyle = "#fff";
+  for (let y = 0; y < sat; y++) for (let x = 0; x < sut; x++)
+    k2.fillText(ayar.stil === "Harf" ? "PINAR"[(x + y * 2) % 5] : 1 + floor(r() * 9), (x + .5) * cw, round((y + .93) * ch * oran) / oran);
+}
+function boyutla() {
+  const g = tuval.clientWidth, b = tuval.clientHeight;
+  if (!g || !b) return;
+  W = g; H = b; oran = min(devicePixelRatio || 1, 3, max(1, sqrt(3.2e6 / (W * H)))); ufuk = H * .6;
+  for (const t of [tuval, maske, yazi]) { t.width = round(W * oran); t.height = round(H * oran); }
+  // ap: çizimin bir pikseli, cw x ch: bir harf. Hepsi ekran pikseline tam oturur, bulanmaz
+  const otur = x => max(1, round(x * oran)) / oran;
+  ap = otur(max(1, min(1.7, min(W, H * 1.5) / 520)));
+  cw = otur(max(4.8, min(7, min(W, H * 1.5) / 130))); ch = otur(cw * 1.27);
+  sut = Math.ceil(W / cw); sat = Math.ceil(H / ch);
+  for (const t of [manzara, cicekler, sahne, kenar]) { t.width = Math.ceil(W / ap); t.height = Math.ceil(H / ap); }
+  const r = zar(41);
+  yildiz = Array.from({ length: round(min(70, W * ufuk / 5200)) }, () => [r(), r() * .62, r() * 6.3]);
+  bocek = Array.from({ length: 20 }, () => [r(), r(), r(), 5 + r() * 9]);
+  bulutlar = [[.05, .06, 1.1, 1.1, 0], [.42, .2, .8, .7, 1], [.7, .02, .95, .9, 2], [.25, .42, .7, .5, 2], [.88, .36, .85, .8, 0]];
+  otlar = Array.from({ length: round(W / 5) }, (_, i) => {
+    const h = H * (.035 + .085 * r() ** 1.6);
+    return [i * 5 + r() * 5, h, (r() - .5) * h * .7, r() * 1.4, 1.4 + r() * 2.2, rgb(kar([62, 100, 88], r() < .15 ? [214, 140, 150] : [104, 168, 88], r() * .75))];
+  });
+  manzaraCiz();
+  maskeYap(); ciz();
+}
+
+function yaz() {
+  $("oynat").textContent = oynuyor ? "Duraklat" : "Oynat";
+  // Tuşlar, basınca neye geçileceğini söyler
+  $("stil").textContent = ayar.stil === "Harf" ? "Sayı" : "Pınar";
+  $("renk").textContent = RENKLER[(RENKLER.indexOf(ayar.renk) + 1) % 3];
+  kirli = true;
+}
+function dongu(simdi) {
+  requestAnimationFrame(dongu);
+  const gecen = simdi - onceki;
+  if (gecen < 38) return;                 // saniyede yaklaşık 25 kare: sakin ve pil dostu
+  onceki = simdi;
+  if (oynuyor) {
+    const dt = min(.1, gecen / 1000) * HIZ;
+    zaman += dt;
+    if (yon > 0) z = min(SON, z + dt);
+    else if (z > KAPALI) z = max(KAPALI, z - dt * 2);   // kapanış tomurcukta durur
+    $("acilma").value = z;
+    if (az && yon > 0 && z >= SON) { oynuyor = false; yaz(); }
+  } else if (!kirli) return;
+  kirli = false;
+  ciz();
+}
+tuval.addEventListener("click", () => {
+  yon = z <= KAPALI ? 1 : z >= SON ? -1 : oynuyor ? -yon : yon;
+  oynuyor = true; yaz();
+});
+$("oynat").onclick = () => { oynuyor = !oynuyor; yaz(); };
+$("bastan").onclick = () => { z = 0; yon = 1; oynuyor = true; yaz(); };
+$("stil").onclick = () => { ayar.stil = ayar.stil === "Harf" ? "Sayı" : "Harf"; sakla(); maskeYap(); yaz(); };
+$("renk").onclick = () => { ayar.renk = RENKLER[(RENKLER.indexOf(ayar.renk) + 1) % 3]; sakla(); yaz(); };
+$("acilma").oninput = e => { z = +e.target.value; yon = 1; oynuyor = false; yaz(); };
+
+$("acilma").value = z;
+yaz();
+const izle = new ResizeObserver(boyutla);
+izle.observe(tuval);
+requestAnimationFrame(dongu);
+}
+</script>
+</body>
+</html>
